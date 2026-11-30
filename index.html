@@ -38,6 +38,9 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 .picks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0}
 .picks.empty{display:block;color:var(--muted);font-size:13px;background:var(--chip);border-radius:8px;padding:9px 11px}
 .pk{background:var(--chip);border-radius:8px;padding:7px 9px;min-width:0;display:flex;flex-direction:column;gap:1px}
+.pk.dim{opacity:.4}
+.bar.conf .lab{font-size:12.5px;color:var(--muted);margin-right:2px}
+.bar.conf button{padding:4px 11px;font-size:13.5px}
 .pk small{font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
 .pk b{font-size:15px}
 .pkp{font-weight:700;font-variant-numeric:tabular-nums}
@@ -111,6 +114,7 @@ select.alt{font:inherit;color:var(--ink);background:var(--bg);border:1px solid v
 .lv>i>i{display:block;height:100%;background:var(--accent)}
 .le{font-size:12.5px;font-weight:600}
 .leg.good .le{color:var(--good)} .leg.bad .le{color:var(--bad)} .leg.idle .le{color:var(--muted)}
+@media (max-width:520px){.bar.conf .lab{flex-basis:100%;margin:0 0 -2px}}
 @media (max-width:520px){.calc{grid-template-columns:1fr 1fr}.lines b{font-size:15px}}
 </style>
 
@@ -122,6 +126,7 @@ select.alt{font:inherit;color:var(--ink);background:var(--bg);border:1px solid v
   <details class="how">
     <summary><b>Cómo usarla</b></summary>
     Arriba de cada partido van los <b>picks del modelo</b> (0 a 3: ganador, hándicap o total contra la línea de apertura), 100% análisis propio: fuerza de los equipos, localía, descanso, viajes, lesiones, QB, clima y noticias. La casa no entra en el cálculo. En NFL, NBA, Liga MX y Champions el % del pick es el <b>real histórico</b>: qué tan seguido pegó en temporadas pasadas cuando el modelo daba ese %; hándicap y total solo salen como pick si pasan de 52.4% (lo mínimo para ganar a momio −110). Abajo, la probabilidad del modelo para cada apuesta.
+    Con <b>Confianza</b> (arriba) ves solo los partidos con un pick de ese nivel; el filtro se queda guardado en tu cel.
     En los menús de hándicap y de más/menos puedes mover la línea para ver cómo cambia la probabilidad.
     El color compara nuestro modelo con el mercado: <b>Coinciden</b> = probabilidades sólidas, pero sin ventaja de entrada;
     <b style="color:var(--dif)">Difieren un poco</b>; <b style="color:var(--rev)">🔍 No coinciden: revisar</b> = revisa noticias antes de apostar, casi siempre el mercado tiene razón.
@@ -129,6 +134,7 @@ select.alt{font:inherit;color:var(--ink);background:var(--bg);border:1px solid v
     No es garantía: incluso con valor se pierde seguido. Apuesta poco y con límites.
   </details>
   <div class="bar" id="sports"></div>
+  <div class="bar conf" id="conf" role="group" aria-label="Filtrar por confianza del pick"></div>
   <div id="games" class="wrap" style="gap:12px"></div>
 </div>
 
@@ -241,10 +247,14 @@ function picksBox(g){  // 0 a 3 picks, 100% análisis propio; la apertura solo d
     if (p.mercado==='total' && !p.texto.includes('goles')) return `Nuestro total: ${h5(p.seleccion==='over' ? p.linea + p.ventaja : p.linea - p.ventaja)} · la casa ${p.linea}`;
     return '';
   };
-  return `<div class="picks">${ps.map(p=>`<div class="pk"><small>Pick · confianza ${p.confianza}</small><b>${p.texto}</b>
+  return `<div class="picks">${ps.map(p=>`<div class="pk${CONF!=='todas' && p.confianza!==CONF ? ' dim' : ''}"><small>Pick · confianza ${p.confianza}</small><b>${p.texto}</b>
     <span class="pkp">${(p.prob*100).toFixed(1)}%</span><span class="pkv">${det(p)}${p.calibrado&&p.prob_modelo!=null?`<br>% real histórico · el modelo solo decía ${(p.prob_modelo*100).toFixed(0)}%`:p.sin_historial?'<br>% del modelo: sin historial para calibrarlo':''}</span></div>`).join('')}</div>${apTxt}`;
 }
-let SPORT = (DATA.deportes[0]||{}).deporte, F = 'todos';
+let SPORT = (DATA.deportes[0]||{}).deporte, F = 'todos', CONF = 'todas';
+try { CONF = localStorage.getItem('confianza') || 'todas'; } catch(e) {}
+const NIVELES = ['todas', 'alta', 'media', 'baja'];
+if (!NIVELES.includes(CONF)) CONF = 'todas';
+const tieneConf = g => CONF === 'todas' || (g.picks || []).some(p => p.confianza === CONF);
 // Día en horario de México: los partidos de días anteriores se quitan solos a las 11:59 pm
 const hoyMX = () => new Intl.DateTimeFormat('en-CA',{timeZone:'America/Mexico_City'}).format(new Date());
 const visibles = d => d.partidos.filter(g => !g.fecha || g.fecha >= hoyMX());
@@ -271,7 +281,13 @@ function render(){
   document.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{SPORT=b.dataset.s;
     try { history.replaceState(null, '', SPORT==='vivo' ? '#vivo' : location.pathname); } catch(e) {}
     render(); if (SPORT==='vivo') cargarVivo();});
-  if (SPORT==='vivo'){ renderVivo($('#games')); return; }
+  const cb = $('#conf');
+  if (SPORT==='vivo'){ cb.hidden = true; renderVivo($('#games')); return; }
+  const spc = DATA.deportes.find(d=>d.deporte===SPORT), base = spc ? visibles(spc).filter(g=>!HID[g.id]) : [];
+  const cuenta = n => n==='todas' ? base.length : base.filter(g=>(g.picks||[]).some(p=>p.confianza===n)).length;
+  cb.hidden = !base.length;
+  cb.innerHTML = '<span class="lab">Confianza:</span>' + NIVELES.map(n=>`<button data-c="${n}" class="${n===CONF?'on':''}" aria-pressed="${n===CONF}">${n[0].toUpperCase()+n.slice(1)} · ${cuenta(n)}</button>`).join('');
+  cb.querySelectorAll('[data-c]').forEach(b=>b.onclick=()=>{ CONF=b.dataset.c; try { localStorage.setItem('confianza', CONF); } catch(e) {} render(); });
   const [y,m,d] = DATA.fecha.split('-');
   $('#sub').innerHTML = sp ? `Actualizado ${(sp.generado||'').replace('T',' ')} · ${sp.nota}` : 'Sin partidos publicados.';
   const box = $('#games'); box.innerHTML='';
@@ -279,6 +295,7 @@ function render(){
   const nfl = SPORT==='nfl'; let shown=0, nhid=0;
   visibles(sp).forEach(g=>{
     if (HID[g.id] && !SHOWHID){ nhid++; return; }
+    if (!tieneConf(g)) return;
     if (SPORT==='ucl'||SPORT==='ligamx'){ const s2=soccerSignal(g); shown++; const c=soccerCard(g,s2); decorate(c,g); box.appendChild(c); return; }
     const s = signal(g,nfl);
     if (!(F==='todos' || s.k==='fuerte' || (F==='media' && s.k==='media'))) return;
@@ -327,7 +344,7 @@ function render(){
     });
   });
 
-  if (!shown) box.innerHTML='<p class="empty">Quitaste todos los partidos de este deporte.</p>';
+  if (!shown) box.innerHTML = CONF!=='todas' ? `<p class="empty">No hay picks de confianza ${CONF} en este deporte por ahora.</p>` : '<p class="empty">Quitaste todos los partidos de este deporte.</p>';
   if (nhid || SHOWHID){
     const m = document.createElement('p'); m.className = 'more';
     m.innerHTML = `<button>${SHOWHID ? 'Esconder los que quité' : `Mostrar los que quité (${nhid})`}</button>`;
